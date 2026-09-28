@@ -11,6 +11,10 @@ readiness returns unavailable until the merchant is configured. Only the start
 and callback routes are exposed through Traefik; Shop creates and reads
 payments through the internal IPG network after checking the Shop key scope.
 
+Payment records are stored in the isolated MongoDB database `mirza_zibal`.
+Existing records in `/data/zibal.sqlite3` are imported on the first startup
+without replacing MongoDB documents and remain mounted for rollback.
+
 Run the adapter tests with `uv run --extra dev pytest -q`. Run the service from
 the Mirza root compose file with `docker compose --profile commerce up -d
 --build zibal`.
