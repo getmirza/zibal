@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.payments.routes import router
 from app.payments.store import create_store
 from app.settings import Settings, settings
+from app.tracing import install_tracing
 
 
 def create_app(
@@ -37,6 +38,7 @@ def create_app(
     )
     application.state.settings = configuration
     application.include_router(router)
+    install_tracing(application)
     return application
 
 
