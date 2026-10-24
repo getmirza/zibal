@@ -36,6 +36,20 @@ class FakeStore:
     async def update(self, uid: str, values: dict[str, Any]) -> None:
         self.payments[uid].update(values)
 
+    async def transition(
+        self,
+        uid: str,
+        from_statuses: list[str],
+        values: dict[str, Any],
+        entry: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        payment = self.payments.get(uid)
+        if payment is None or payment["status"] not in from_statuses:
+            return None
+        payment.update(values)
+        payment.setdefault("transitions", []).append(entry)
+        return payment.copy()
+
 
 class FakeClient:
     async def close(self) -> None:

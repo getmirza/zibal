@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -7,9 +6,11 @@ from pymongo.errors import PyMongoError
 
 from app.payments.schemas import PaymentInput
 from app.payments.service import (
+    apply_outcome,
     configured,
     create_payment,
     payment_response,
+    reconcile_payment,
     result_url,
     verify_payment,
 )
@@ -94,18 +95,32 @@ async def callback(uid: str, request: Request) -> RedirectResponse | JSONRespons
     track_id = request.query_params.get("trackId", "")
     if track_id != str(payment["provider_id"]):
         return JSONResponse({"detail": "invalid payment callback"}, status_code=400)
-    successful = await verify_payment(
-        payment,
-        configuration(request),
-        track_id,
+    settings = configuration(request)
+    # The callback's own ``success``/``status`` parameters are not trusted:
+    # anyone can call this URL. Zibal's verify answer decides the outcome.
+    outcome = await verify_payment(payment, settings, track_id)
+    payment = await apply_outcome(
+        store(request), payment, outcome, source="callback", settings=settings
     )
-    if successful is None:
-        return JSONResponse({"status": "verifying", "payment_id": uid}, status_code=202)
-    state = "SUCCESS"
-    updates = {"status": state, "updated_at": datetime.now(UTC)}
-    if successful:
-        updates["verified_at"] = datetime.now(UTC)
-    await store(request).update(uid, updates)
+    # Every outcome returns the payer to Shop, which shows the purchase state.
+    # A payment still unresolved stays PENDING and is settled by the reconciler.
     return RedirectResponse(
-        result_url(payment["callback_url"], uid, successful), status_code=303
+        result_url(payment["callback_url"], uid, payment["status"] == "SUCCESS"),
+        status_code=303,
     )
+
+
+@router.post(f"{API_PREFIX}/payments/{{uid}}/reconcile", response_model=None)
+async def reconcile(uid: str, request: Request) -> dict[str, Any] | JSONResponse:
+    """
+    Ask Zibal for the real state of an open payment and record it.
+
+    Internal only: Traefik routes just ``start`` and ``callback`` publicly.
+    Shop's payment reconciler calls this for payments whose payer never
+    returned. Safe to call repeatedly and concurrently with the callback.
+    """
+    payment = await store(request).get(uid)
+    if payment is None:
+        return JSONResponse({"detail": "payment not found"}, status_code=404)
+    payment = await reconcile_payment(store(request), configuration(request), payment)
+    return payment_response(payment)
