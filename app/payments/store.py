@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
@@ -80,6 +80,28 @@ class PaymentStore:
 
     async def update(self, uid: str, values: dict[str, Any]) -> None:
         await self.collection.update_one({"uid": uid}, {"$set": values})
+
+    async def transition(
+        self,
+        uid: str,
+        from_statuses: list[str],
+        values: dict[str, Any],
+        entry: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """
+        Change the status atomically, only from one of ``from_statuses``.
+
+        Returns the updated document, or ``None`` when another caller already
+        moved the payment on. ``entry`` is appended to the audit trail.
+        """
+        return await self.collection.find_one_and_update(
+            {"uid": uid, "status": {"$in": from_statuses}},
+            {
+                "$set": values | {"updated_at": entry["at"]},
+                "$push": {"transitions": entry},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
 
 
 async def create_store(

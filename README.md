@@ -18,3 +18,22 @@ without replacing MongoDB documents and remain mounted for rollback.
 Run the adapter tests with `uv run --extra dev pytest -q`. Run the service from
 the Mirza root compose file with `docker compose --profile commerce up -d
 --build zibal`.
+
+## Payment outcomes and reconciliation
+
+The callback never trusts its own query parameters: it calls Zibal verify and
+records the answer. Verified payments (`100`, or `201` already verified, with a
+matching amount) become `SUCCESS`; Zibal failure statuses (cancelled by the
+payer, card errors, refunded, reversed) become `FAILED` with `failure_code` and
+`failure_reason`; anything else leaves the payment `PENDING`. Every outcome
+redirects the payer back to Shop.
+
+`POST /api/zibal/v1/payments/{uid}/reconcile` (internal only; Traefik routes
+just `start` and `callback`) asks Zibal for the real state of a payment whose
+payer never returned. Shop's payment reconciler calls it. A payment still
+"waiting for payment" after `ZIBAL_PAYMENT_EXPIRY_MINUTES` (default 60) is
+recorded as expired, and one that never received a track ID is recorded as
+`creation_failed`. A late but genuine success replaces a recorded failure; a
+failure never replaces a success. Each status change is an atomic conditional
+update that appends `{from, to, reason, gateway_code, source, trace_id, at}`
+to the payment's `transitions`.
